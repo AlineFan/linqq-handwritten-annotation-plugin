@@ -23,12 +23,16 @@ class Plugin {
   addSettingTab() {}
 }
 
+let openedModal;
 class Modal {
   constructor(app) { this.app = app; }
-  open() {}
+  open() { openedModal = this; }
   close() {}
 }
-class Notice {}
+const notices = [];
+class Notice {
+  constructor(message) { notices.push(message); }
+}
 class Setting {}
 class PluginSettingTab {
   constructor(app, plugin) {
@@ -76,6 +80,9 @@ Module._load = function (request, parent, isMain) {
   if (request === "@codemirror/state") {
     return { StateField };
   }
+  if (request === "@codemirror/language") {
+    return { ensureSyntaxTree: (state) => state.tree };
+  }
   return originalLoad.call(this, request, parent, isMain);
 };
 
@@ -94,9 +101,13 @@ async function run() {
       }
     };
     const PluginClass = require("../main.js");
+    let editorMenu;
     const app = {
       workspace: {
-        on() { return {}; },
+        on(name, handler) {
+          if (name === "editor-menu") editorMenu = handler;
+          return {};
+        },
         onLayoutReady() {},
         getActiveViewOfType() { return null; },
         getLeavesOfType() { return []; }
@@ -130,6 +141,9 @@ async function run() {
     assert.equal(chinesePlugin.t("colors.green"), "绿色");
     assert.equal(chinesePlugin.t("actions.edit"), "编辑");
     assert.equal(chinesePlugin.t("actions.remove"), "删除");
+    assert.equal(chinesePlugin.settings.annotationPosition, "auto");
+    assert.equal(chinesePlugin.t("settings.left"), "全部靠左");
+    assert.equal(chinesePlugin.t("settings.right"), "全部靠右");
     assert.equal(
       chinesePlugin.t("accessibility.target", { text: "测试正文" }),
       "批注对象：测试正文"
@@ -159,6 +173,144 @@ async function run() {
     assert.equal(finalLineMetrics.anchorRatio, 0.75);
 
     const stateFieldExtension = plugin.editorExtensions[0][0];
+    const editor = {
+      getSelection: () => "正文",
+      getValue: () => "`正文`",
+      getCursor: (side) => side === "from" ? 1 : 3,
+      offsetToPos: (ch) => ({ ch }),
+      posToOffset: (position) => position,
+      cm: { state: {} }
+    };
+    for (const name of ["inline-code", "hmd-codeblock", "math_variable-2", "hmd-internal-link", "hmd-table-sep"]) {
+      editor.cm.state.tree = { iterate({ enter }) { enter({ name, from: 1, to: 3 }); } };
+      plugin.addAnnotation(editor);
+      assert.equal(notices.pop(), plugin.t("notices.literalSelection"), name);
+    }
+    editor.getSelection = () => "`正文`";
+    editor.getCursor = (side) => side === "from" ? 0 : 4;
+    editor.cm.state.tree = { iterate({ enter }) { enter({ name: "inline-code", from: 1, to: 3 }); } };
+    plugin.addAnnotation(editor);
+    assert.deepEqual(notices, [], "wrapping a complete inline code span is safe");
+    const original = "- 前文第一行  \n- 第二行\n  - [ ] 第三行\n\n---\n\n> 第四行\n> 第五行末尾";
+    let value = original;
+    let from = original.indexOf("第一行");
+    let to = original.indexOf("末尾");
+    const multi = {
+      getValue: () => value,
+      getSelection: () => value.slice(from, to),
+      getCursor: (side) => ({ ch: side === "from" ? from : to }),
+      posToOffset: (position) => position.ch,
+      offsetToPos: (ch) => ({ ch }),
+      setSelection(start, end) { from = start.ch; to = end.ch; },
+      setValue(source) { value = source; },
+      replaceRange(text, start, end) { value = value.slice(0, start.ch) + text + value.slice(end.ch); }
+    };
+    openedModal = null;
+    plugin.addAnnotation(multi);
+    assert.ok(openedModal, "a selection across list items should open one modal");
+    openedModal.onSubmit({ note: "共同批注", color: "blue" });
+    assert.equal(value.match(/共同批注/g).length, 1);
+    assert.equal(value.match(/<span /g).length, 5);
+    assert.match(value, /^- 前文<span /);
+    assert.match(value, /<\/span>  \n- <span /);
+    assert.match(value, /\n  - \[ \] <span /);
+    assert.match(value, /\n\n---\n\n> <span /);
+    assert.match(value, /<\/span>末尾$/);
+    const rails = stateFieldExtension.spec.create({
+      doc: {
+        toString: () => value,
+        lineAt: () => ({ from: 0, to: value.indexOf("\n") })
+      },
+      field() {}
+    });
+    assert.equal(rails.items.length, 1);
+    assert.equal(rails.items[0].config.widget.placement, "top");
+    const parentOnly = value;
+    // A Live Preview widget holds the selected text, not CodeMirror's cursor.
+    const node = {
+      nodeType: 3,
+      nodeValue: "第三行",
+      parentElement: { closest() { return {}; } },
+      ownerDocument: {
+        createRange: () => ({ selectNodeContents() {}, setEnd() {}, toString: () => "" })
+      }
+    };
+    const dom = {
+      rangeCount: 1,
+      getRangeAt: () => ({ startContainer: node, startOffset: 0, endContainer: node, endOffset: 2 })
+    };
+    multi.cm = {
+      dom: { ownerDocument: { getSelection: () => dom } },
+      contentDOM: { contains: () => true },
+      posAtDOM: () => value.lastIndexOf("<span", value.indexOf("第三行"))
+    };
+    from = to = 0;
+    const actions = new Map();
+    editorMenu({
+      addItem(configure) {
+        configure({
+          setTitle(title) { this.title = title; return this; },
+          setIcon() { return this; },
+          onClick(callback) { actions.set(this.title, callback); }
+        });
+      }
+    }, multi);
+    dom.rangeCount = 0;
+    actions.get(chinesePlugin.t("actions.add"))();
+    assert.equal(openedModal.state.text, "第三");
+    openedModal.onSubmit({ note: "局部", color: "red" });
+    assert.match(value, /data-va-note="局部"[^>]*>第三<\/span>行/);
+    value = parentOnly;
+    delete multi.cm;
+    from = value.indexOf("第三行");
+    to = from + 2;
+    assert.equal(plugin.commands[0].editorCheckCallback(true, multi), true);
+    plugin.addAnnotation(multi);
+    openedModal.onSubmit({ note: "子批注", color: "red" });
+    const nested = value;
+    const nestedRails = stateFieldExtension.spec.create({
+      doc: {
+        toString: () => nested,
+        lineAt(pos) {
+          const end = nested.indexOf("\n", pos);
+          return { from: nested.lastIndexOf("\n", pos - 1) + 1, to: end < 0 ? nested.length : end };
+        }
+      },
+      field() {}
+    });
+    const listEnd = nested.indexOf("\n\n");
+    assert.ok(nestedRails.items.every(({ position }) => position === 0 || position === listEnd));
+    assert.equal(nestedRails.items.flatMap(({ config }) => config.widget.annotations).length, 2);
+    from = to = value.indexOf("第一行");
+    plugin.editAnnotation(multi, plugin.getActiveAnnotation(multi));
+    openedModal.onSubmit({ note: "父级更新", color: "purple" });
+    assert.ok(value.includes('data-va-note="子批注"'));
+    assert.equal(value.match(/va-color-purple/g).length, 5);
+    value = nested;
+    from = to = value.indexOf("第三");
+    const child = plugin.getActiveAnnotation(multi);
+    assert.equal(child.note, "子批注");
+    plugin.removeAnnotation(multi, child);
+    assert.equal(value, parentOnly);
+    value = nested;
+    from = to = value.indexOf("第一行");
+    plugin.removeAnnotation(multi, plugin.getActiveAnnotation(multi));
+    assert.ok(value.includes('data-va-note="子批注"'));
+    from = to = value.indexOf("第三");
+    plugin.removeAnnotation(multi, plugin.getActiveAnnotation(multi));
+    assert.equal(value, original);
+    value = parentOnly;
+    from = to = value.indexOf("第三行");
+    const group = plugin.getActiveAnnotation(multi);
+    assert.equal(group.note, "共同批注");
+    plugin.editAnnotation(multi, group);
+    openedModal.onSubmit({ note: "已更新", color: "green" });
+    assert.equal(value.match(/va-color-green/g).length, 5);
+    from = to = value.indexOf("第五行");
+    assert.equal(plugin.getActiveAnnotation(multi).note, "已更新");
+    plugin.removeAnnotation(multi, plugin.getActiveAnnotation(multi));
+    assert.equal(value, original);
+    notices.length = 0;
     const annotatedSource =
       '<span class="va-annotation va-color-blue va-place-auto" data-va-note="测试" data-va-id="va-test">正文</span>';
     const singleDecorations = stateFieldExtension.spec.create({
@@ -169,6 +321,15 @@ async function run() {
         field() { return { file: { path: "test.md" } }; }
       });
     assert.equal(singleDecorations.items.length, 1);
+    const pastedSource = annotatedSource.replace("测试", "A&#124;B&#10;&#10;C");
+    const pastedDecorations = stateFieldExtension.spec.create({
+      doc: {
+        toString() { return pastedSource; },
+        lineAt() { return { from: 0, to: pastedSource.length }; }
+      },
+      field() {}
+    });
+    assert.equal(pastedDecorations.items[0].config.widget.annotations[0].note, "A|B\n\nC");
 
     const early =
       '<span class="va-annotation va-color-blue va-place-auto" data-va-note="前部" data-va-id="va-early">开头</span>';
@@ -260,7 +421,6 @@ async function run() {
     assert.equal(positionedStyles.get("--va-marker-x"), "620px");
     assert.equal(positionedStyles.get("--va-arrow-shift"), "0px");
     assert.equal(positionedStyles.get("--va-arrow-length"), "38px");
-    assert.equal(positionedStyles.get("--va-connector-offset"), "0px");
     assert.equal(positionedStyles.has("--va-arrow-x"), false);
     assert.equal(positionedStyles.has("--va-label-x"), false);
     assert.equal(positionedStyles.get("--va-lane-y"), "0px");
@@ -304,9 +464,18 @@ async function run() {
     positionedRail.dataset.vaPlacement = "bottom";
     plugin.layoutAnnotationRail(positionedRail);
     assert.equal(leftStyles.get("--va-arrow-length"), "38px");
-    assert.equal(leftStyles.get("--va-connector-offset"), "0px");
     assert.equal(positionedStyles.get("--va-arrow-length"), "110px");
-    assert.equal(positionedStyles.get("--va-connector-offset"), "-72px");
+    assert.equal(positionedStyles.get("--va-lane-y"), "72px");
+    leftItem.getBoundingClientRect = () => ({ left: 100, width: 800, height: 188 });
+    for (let i = 0; i < 3; i++) {
+      plugin.layoutAnnotationRail(positionedRail);
+      assert.equal(positionedRail.style.height, "384px");
+      assert.equal(positionedStyles.get("--va-arrow-length"), "230px");
+    }
+    positionedRail.dataset.vaPlacement = "top";
+    plugin.layoutAnnotationRail(positionedRail);
+    assert.equal(positionedStyles.get("--va-lane-y"), "120px");
+    positionedRail.dataset.vaPlacement = "bottom";
 
     target.getClientRects = () => [
       { left: 180, width: 80 },
@@ -327,8 +496,73 @@ async function run() {
     positionedRail.querySelectorAll = (selector) =>
       selector === ".va-rail-item" ? [positionedItem] : [];
     plugin.layoutAnnotationRail(positionedRail);
-    assert.equal(positionedStyles.get("--va-marker-x"), "650px");
-    assert.equal(positionedStyles.get("--va-arrow-shift"), "150px");
+    assert.equal(positionedStyles.get("--va-marker-x"), "640px");
+    assert.equal(positionedStyles.get("--va-arrow-shift"), "160px");
+
+    const controls = {};
+    const nativeButton = { style: {} };
+    const style = { position: "static" };
+    const styleChecks = [];
+    const unstyledRail = {
+      ...positionedRail,
+      ownerDocument: {
+        defaultView: {
+          getComputedStyle: () => style,
+          setTimeout: (callback) => styleChecks.push(callback)
+        }
+      },
+      querySelectorAll(selector) {
+        if (selector === ".va-rail-actions") return [controls];
+        if (selector === ".va-rail-note") return [nativeButton];
+        return [];
+      }
+    };
+    plugin.layoutAnnotationRail(unstyledRail);
+    plugin.layoutAnnotationRail(unstyledRail);
+    assert.equal(controls.hidden, true);
+    assert.equal(nativeButton.style.whiteSpace, "pre-wrap");
+    assert.equal(styleChecks.length, 1);
+    style.position = "relative";
+    styleChecks.shift()();
+    assert.deepEqual(notices, [], "a delayed stylesheet should not trigger a warning");
+    assert.equal(controls.hidden, false);
+    assert.equal(nativeButton.style.whiteSpace, "");
+    style.position = "static";
+    plugin.layoutAnnotationRail(unstyledRail);
+    styleChecks.shift()();
+    assert.deepEqual(notices, [plugin.t("notices.missingStyles")]);
+
+    // Separate paragraphs share one side column, even when their notes are taller.
+    const sideRows = [100, 130].map((top) => {
+      const values = {};
+      const style = { setProperty(key, value) { values[key] = value; } };
+      return {
+        values, style,
+        getBoundingClientRect: () => ({ top, left: 250, width: 500 }),
+        querySelectorAll: () => [{
+          style, getBoundingClientRect: () => ({ height: 80 }),
+          _vaTargetElement: { getClientRects: () => [{ top }] }
+        }]
+      };
+    });
+    const pane = {
+      isConnected: true, clientWidth: 1000,
+      ownerDocument: { defaultView: {
+        requestAnimationFrame(run) { run(); },
+        getComputedStyle: () => ({ paddingLeft: "250px", paddingRight: "250px" })
+      } },
+      getBoundingClientRect: () => ({ left: 0 }),
+      querySelector: () => ({ getBoundingClientRect: () => ({ left: 250, right: 750 }) }),
+      querySelectorAll: () => sideRows
+    };
+    for (const side of ["left", "right"]) {
+      plugin.settings.annotationPosition = side;
+      plugin.scheduleMarginLayout({ closest: () => pane });
+      assert.equal(sideRows[0].values["--va-margin-y"], "0px");
+      assert.equal(sideRows[1].values["--va-margin-y"], "60px");
+      assert.equal(sideRows[0].values["--va-margin-x"], side === "left" ? "-242px" : "508px");
+    }
+    plugin.settings.annotationPosition = "auto";
 
     const scheduledFrames = [];
     const insertedRails = [];

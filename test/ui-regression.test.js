@@ -16,6 +16,11 @@ assert.equal(manifest.version, "0.6.12");
 assert.equal(manifest.description, "Add colorful handwritten-style annotations.");
 assert.doesNotMatch(main, /linqq-handwritten annotation 设置/);
 assert.doesNotMatch(main, /containerEl\.createEl\("h[1-6]"/);
+const modal = main.slice(main.indexOf("class AnnotationModal"), main.indexOf("class VisualAnnotationsSettingTab"));
+const settingsTab = main.slice(main.indexOf("class VisualAnnotationsSettingTab"), main.indexOf("module.exports"));
+assert.ok(modal.includes('this.plugin.t("settings.annotationPosition")'));
+assert.ok(!settingsTab.includes("annotationPosition"));
+assert.ok(settingsTab.includes("settings.defaultColor"));
 
 assert.match(css, /\.modal\.va-modal-shell\s*\{[^}]*width:\s*min\(52rem,/s);
 assert.match(css, /\.va-note-input\s*\{[^}]*box-sizing:\s*border-box;/s);
@@ -24,6 +29,11 @@ assert.match(
   /\.va-annotation-rail button\.va-rail-note\s*\{[^}]*white-space:\s*normal;/s
 );
 assert.match(css, /\.va-rail-note-text\s*\{[^}]*overflow-wrap:\s*anywhere;/s);
+assert.match(css, /\.va-rail-note-text\s*\{[^}]*white-space:\s*pre-wrap;/s);
+assert.match(css, /\.va-annotation-rail\.va-side-bottom button\.va-rail-note\s*\{[^}]*grid-template-rows:\s*38px auto;/s);
+assert.match(css, /\.va-annotation-rail button\.va-rail-note\s*\{[^}]*grid-template-rows:\s*auto 38px;/s);
+assert.doesNotMatch(css, /grid-template-rows:[^;]*--va-arrow-length/);
+assert.match(css, /\.va-side-bottom \.va-rail-arrow\s*\{[^}]*align-self:\s*end;/s);
 assert.match(css, /\.va-rail-note-text\s*\{[^}]*VA LXGW WenKai Lite/s);
 assert.match(css, /font-family:\s*"VA Shantell Sans"/);
 assert.match(css, /font-family:\s*"VA LXGW WenKai Lite"/);

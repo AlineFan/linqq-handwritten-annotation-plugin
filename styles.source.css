@@ -102,7 +102,7 @@ span.va-annotation-rail.va-reading-rail {
   grid-template-columns: 100%;
   align-items: start;
   justify-items: start;
-  min-width: 4.75rem;
+  min-width: 0;
   max-width: 100%;
   min-height: 4.25rem;
   padding: 0;
@@ -115,6 +115,7 @@ span.va-annotation-rail.va-reading-rail {
 
 .va-annotation-rail .va-rail-arrow {
   display: block;
+  align-self: start;
   width: 46px;
   height: var(--va-arrow-length, 38px);
   margin-top: -0.1rem;
@@ -142,8 +143,8 @@ span.va-annotation-rail.va-reading-rail {
   grid-row: 2;
 }
 
-.va-side-bottom button.va-rail-note {
-  grid-template-rows: var(--va-arrow-length, 38px) auto;
+.va-annotation-rail.va-side-bottom button.va-rail-note {
+  grid-template-rows: 38px auto;
 }
 
 .va-side-bottom .va-rail-note-text {
@@ -152,6 +153,7 @@ span.va-annotation-rail.va-reading-rail {
 
 .va-annotation-rail.va-side-bottom .va-rail-arrow {
   grid-row: 1;
+  align-self: end;
   margin: 0 0 -0.1rem;
   transform: translateX(var(--va-arrow-shift, 0)) rotate(180deg);
 }
@@ -176,13 +178,15 @@ span.va-annotation-rail.va-reading-rail {
   position: relative;
   left: var(--va-marker-x, 50%);
   display: inline-grid;
-  grid-template-rows: auto var(--va-arrow-length, 38px);
+  /* Extended arrows cross other lanes without increasing their own row's height. */
+  grid-template-rows: auto 38px;
+  grid-template-columns: minmax(0, 1fr);
   align-items: center;
   justify-items: center;
   justify-self: start;
   overflow: visible;
   width: max-content;
-  max-width: min(30rem, 100%);
+  max-width: min(30rem, calc(100% - 20px));
   height: auto;
   min-height: 4.25rem;
   margin: 0;
@@ -194,12 +198,14 @@ span.va-annotation-rail.va-reading-rail {
   box-shadow: none;
   line-height: 1;
   white-space: normal;
-  transform: translate(-50%, var(--va-connector-offset, 0px));
+  transform: translateX(-50%);
 }
 
 .va-rail-note-text {
   display: block;
   max-width: 100%;
+  /* Allow for the vertical edges of a centered label tilted by up to 4 degrees. */
+  margin-block: calc(4% + 4px);
   color: var(--va-color);
   font-family: "VA Shantell Sans", "Shantell Sans", "VA LXGW WenKai Lite", "Kaiti SC", "STKaiti", "KaiTi", cursive;
   font-size: 1rem;
@@ -209,10 +215,10 @@ span.va-annotation-rail.va-reading-rail {
   overflow-wrap: anywhere;
   text-align: center;
   text-overflow: clip;
-  white-space: normal;
+  white-space: pre-wrap;
   opacity: 0.94;
   transform: rotate(var(--va-rotate, -3deg));
-  transform-origin: 50% 70%;
+  transform-origin: center;
   transition: opacity 120ms ease, transform 120ms ease;
 }
 
@@ -223,6 +229,11 @@ span.va-annotation-rail.va-reading-rail {
   box-shadow: none;
   opacity: 1;
   transform: rotate(var(--va-rotate, -3deg)) scale(1.02);
+}
+
+.va-annotation-rail button.va-rail-note .va-rail-note-text.va-tall-note {
+  transform: none;
+  transition: none;
 }
 
 .va-rail-actions {
@@ -263,6 +274,74 @@ span.va-annotation-rail.va-reading-rail {
 
 .va-rail-delete:hover {
   background: var(--text-error);
+}
+
+/* One margin per pane keeps list items and paragraph lines together. */
+.view-content[data-va-position="left"] .markdown-source-view.mod-cm6 .cm-scroller,
+.view-content[data-va-position="left"] .markdown-preview-view {
+  padding-left: min(32%, 16rem);
+}
+
+.view-content[data-va-position="right"] .markdown-source-view.mod-cm6 .cm-scroller,
+.view-content[data-va-position="right"] .markdown-preview-view {
+  padding-right: min(32%, 16rem);
+}
+
+span.va-annotation-rail[data-va-margin][data-va-placement] {
+  height: 0;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  overflow: visible;
+  clear: none;
+}
+
+.va-annotation-rail[data-va-margin] .va-rail-item {
+  top: var(--va-margin-y, 0);
+  left: var(--va-margin-x, 0);
+  right: auto;
+  width: var(--va-margin-width, 0px);
+  max-width: none;
+  min-height: 0;
+}
+
+.va-annotation-rail[data-va-margin] button.va-rail-note {
+  display: block;
+  left: 0;
+  transform: none;
+  width: 100%;
+  max-width: 100%;
+  min-height: 0;
+  padding: 0.1rem 0.4rem;
+  border-left: 2px solid var(--va-color);
+}
+
+.va-annotation-rail[data-va-margin="left"] button.va-rail-note {
+  border-left: 0;
+  border-right: 2px solid var(--va-color);
+}
+
+.va-annotation-rail[data-va-margin] button.va-rail-note .va-rail-note-text {
+  margin: 0;
+  line-height: 1.35;
+  text-align: left;
+  transform: none;
+}
+
+.va-annotation-rail[data-va-margin="left"] button.va-rail-note .va-rail-note-text {
+  text-align: right;
+}
+
+.va-annotation-rail[data-va-margin] .va-rail-arrow {
+  display: none;
+}
+
+.va-annotation-rail[data-va-margin] .va-rail-actions {
+  top: 100%;
+  left: 0;
+  transform: none;
+  flex-wrap: wrap;
+  max-width: 100%;
 }
 
 .modal.va-modal-shell {
@@ -375,10 +454,11 @@ span.va-annotation-rail.va-reading-rail {
   white-space: normal;
 }
 
-.va-auto-position-hint {
-  margin-top: 0.7rem;
-  color: var(--text-muted);
-  font-size: var(--font-ui-smaller);
+.va-modal .setting-item {
+  margin-top: 1.35rem;
+  padding-bottom: 0;
+  flex-wrap: wrap;
+  gap: 0.6rem;
 }
 
 .va-modal-actions {

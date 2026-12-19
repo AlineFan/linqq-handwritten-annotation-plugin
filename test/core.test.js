@@ -89,4 +89,19 @@ const legacyFound = findAnnotationByIdentity(source, {
 assert.ok(legacyFound);
 assert.equal(legacyFound.id, "");
 
+const pasted = 'A|B\n\n第二段\r\n"&#10; & &#124;"';
+const portable = buildAnnotation("正文", pasted, "blue");
+assert.doesNotMatch(portable, /[\r\n|]/);
+assert.equal(findAnnotationAtOffset(portable, 1).note, pasted);
+assert.equal(findAnnotationAtOffset(wrapped.replace("最终", "原\n始"), 1).note, '原\n始筛选 "A"');
+
+const inner = buildAnnotation("内文", "局部", "blue", "auto", "child");
+const outer = buildAnnotation("开头" + inner + "结尾", "整体", "green", "auto", "parent");
+const nestedOffset = outer.indexOf("内文");
+assert.equal(findAnnotationAtOffset(outer, nestedOffset).id, "child");
+assert.equal(findAnnotationOverlappingRange(outer, nestedOffset, nestedOffset + 2).id, "child");
+assert.equal(findAnnotationAtOffset(outer, outer.indexOf("结尾")).id, "parent");
+assert.equal(findAnnotationByIdentity(outer, { id: "parent" }).text, "开头" + inner + "结尾");
+assert.equal(findAnnotationByIdentity(outer, { id: "child" }).full, inner);
+
 console.log("PASS annotation-core tests");
